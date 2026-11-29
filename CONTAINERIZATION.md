@@ -10,16 +10,24 @@ sample modules in this repository are not included in this image.
 - Upstream sample: <https://github.com/spring-guides/gs-serving-web-content>
 - Upstream license: Apache License 2.0 (see [`LICENSE.txt`](./LICENSE.txt))
 - Java version: 17
-- Build image: `eclipse-temurin:17-jdk-jammy`
-- Runtime image: `eclipse-temurin:17-jre-jammy`
+- Build image: digest-pinned `eclipse-temurin:17-jdk-jammy`
+- Runtime image:
+  `prashanth111/java17-hardened-runtime:17-debian13-v1@sha256:c975e5886a2765dd48a36ed8db6dee8525651f017a5ccf275ec33cf670fb5a16`
 - Container listens on port `8080`.
 
 The Dockerfile uses a multi-stage build: Maven builds and tests the application
-in the JDK stage, and only the packaged JAR is copied into the smaller JRE
-runtime stage. The runtime process runs as a non-root user. The Temurin tags
-identify the Java and Ubuntu versions; for a production release pipeline, pin
-the image references to reviewed digests and update them regularly for security
-fixes.
+in a digest-pinned JDK stage, and only the packaged JAR is copied into the
+shared Distroless Java 17 runtime. The runtime has no shell or package manager
+and runs as UID/GID `65532:65532`. Docker's `--read-only`, dropped Linux
+capabilities, and `no-new-privileges` flags are used when starting the example
+container below.
+
+The shared runtime image is defined in
+[`docker/java17-hardened-runtime/Dockerfile`](./docker/java17-hardened-runtime/Dockerfile).
+It is for Java 17 application runtimes only, not a universal image for build
+stages or other languages. See its
+[`README.md`](./docker/java17-hardened-runtime/README.md) for publishing and
+refresh guidance.
 
 ## Prerequisites
 
@@ -40,15 +48,17 @@ retry before building.
 Run these commands from the repository root:
 
 ```powershell
-Set-Location .\complete
-docker build --pull -t gs-serving-web-content:local .
+docker build --pull `
+  -t prashanth111/java17-hardened-runtime:17-debian13-v1 `
+  .\docker\java17-hardened-runtime
+docker build -t gs-serving-web-content:local .\complete
 ```
 
-The build context must be `complete/`, because its Dockerfile copies that
-module's Maven wrapper, `pom.xml`, and source tree. The `mvnw` wrapper in this
-checkout has Windows line endings. The Dockerfile normalizes the wrapper inside
-the Linux build stage before executing it; this avoids editing the local
-wrapper.
+The application build context must be `complete/`, because its Dockerfile
+copies that module's Maven wrapper, `pom.xml`, and source tree. The `mvnw`
+wrapper in this checkout has Windows line endings. The Dockerfile normalizes the
+wrapper inside the Linux build stage before executing it; this avoids editing
+the local wrapper.
 
 The Maven `package` command runs the module's tests before producing the
 executable JAR. Wait for Docker to report a successful build before starting
@@ -57,7 +67,15 @@ the container.
 ## Start the container
 
 ```powershell
-docker run -d --name gs-serving-web-content -p 8080:8080 gs-serving-web-content:local
+docker run -d `
+  --name gs-serving-web-content `
+  --read-only `
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m,uid=65532,gid=65532 `
+  --cap-drop ALL `
+  --security-opt no-new-privileges:true `
+  --pids-limit 128 `
+  -p 8080:8080 `
+  gs-serving-web-content:local
 ```
 
 The `-p 8080:8080` option maps port 8080 on the local computer to port 8080 in
@@ -101,7 +119,7 @@ application or Dockerfile:
 
 ```powershell
 Set-Location .\complete
-docker build --pull -t gs-serving-web-content:local .
+docker build -t gs-serving-web-content:local .
 ```
 
 ## Troubleshooting
@@ -111,7 +129,7 @@ docker build --pull -t gs-serving-web-content:local .
 Build the image first from `complete/` and check that Docker reports success:
 
 ```powershell
-docker build --pull -t gs-serving-web-content:local .
+docker build -t gs-serving-web-content:local .
 docker image ls gs-serving-web-content
 ```
 
@@ -127,7 +145,7 @@ RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
 Then rebuild:
 
 ```powershell
-docker build --pull --no-cache -t gs-serving-web-content:local .
+docker build --no-cache -t gs-serving-web-content:local .
 ```
 
 ### The first web request fails or ends prematurely
@@ -155,7 +173,15 @@ Map a different local port, for example `8081`, to the app's container port
 `8080`, then request that local port:
 
 ```powershell
-docker run -d --name gs-serving-web-content -p 8081:8080 gs-serving-web-content:local
+docker run -d `
+  --name gs-serving-web-content-alt `
+  --read-only `
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m,uid=65532,gid=65532 `
+  --cap-drop ALL `
+  --security-opt no-new-privileges:true `
+  --pids-limit 128 `
+  -p 8081:8080 `
+  gs-serving-web-content:local
 Invoke-WebRequest -UseBasicParsing "http://localhost:8081/greeting?name=Pipeline"
 ```
 
@@ -163,18 +189,54 @@ Invoke-WebRequest -UseBasicParsing "http://localhost:8081/greeting?name=Pipeline
 
 The local repository's `origin` should be
 `https://github.com/prashanth0509/gs-serving-web-content.git`. From the
-repository root, review and push only the guide and container files:
+repository root, review and push the guide, runtime base, app Dockerfile, and
+workflow changes to the branch you intend to update:
 
 ```powershell
 git status
 git remote -v
-git add CONTAINERIZATION.md complete/Dockerfile complete/.dockerignore
+git add CONTAINERIZATION.md complete/Dockerfile complete/.dockerignore `
+  .github/workflows/local-dev-prod.yml `
+  docker/java17-hardened-runtime/Dockerfile `
+  docker/java17-hardened-runtime/README.md
 git diff --cached --check
 git diff --cached
-git commit -m "Document Java web app containerization"
-git push origin main
+git commit -s -m "Harden Java 17 container runtime"
+git push -u origin HEAD
 ```
 
-Review the staged diff before committing. `git push origin main` publishes the
-commit to your fork's `main` branch; it does not push to the upstream
-`spring-guides` repository. No GitHub Actions workflow is added in this step.
+Review the staged diff before committing. `git push origin HEAD` publishes to
+the current branch on your fork; it does not push to the upstream
+`spring-guides` repository. The local dev/prod workflow is updated to use the
+shared hardened runtime and restrictive container settings.
+
+## Publish the shared runtime and application images to Docker Hub
+
+The shared Java 17 runtime is public so the self-hosted runner and other
+machines can pull it. From the repository root, build and push the base image
+before publishing an application image that uses it:
+
+```powershell
+docker build --pull `
+  -t prashanth111/java17-hardened-runtime:17-debian13-v1 `
+  .\docker\java17-hardened-runtime
+docker image inspect prashanth111/java17-hardened-runtime:17-debian13-v1 `
+  --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}}'
+docker login
+docker push prashanth111/java17-hardened-runtime:17-debian13-v1
+
+docker build `
+  -t prashanth111/gs-serving-web-content:0.1.0 `
+  .\complete
+docker push prashanth111/gs-serving-web-content:0.1.0
+```
+
+`docker login` uses Docker Hub's browser/device flow by default. Sign in
+yourself; do not paste a password or access token into chat or commit it to
+the repository. Make the `java17-hardened-runtime` repository public so the
+local deployment runner can pull it without registry credentials.
+
+The Java runtime image is a shared Java 17 baseline, not a universal image for
+all languages. The app image contains this sample application. For production
+deployments, use a reviewed immutable digest rather than a mutable tag and
+refresh the pinned upstream Distroless digest regularly for security updates.

@@ -23,7 +23,9 @@ jobs:
     name: Deploy to dev
     if: >-
       (github.event_name == 'push' && github.ref_name == 'dev') ||
-      (github.event_name == 'workflow_dispatch' && inputs.environment == 'dev')
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.environment == 'dev' &&
+       github.ref_name == 'dev')
     runs-on: [self-hosted, windows-local]
     environment: dev
 
@@ -32,15 +34,24 @@ jobs:
       CONTAINER_NAME: gs-serving-web-content-dev
       HOST_PORT: "4040"
       IMAGE_NAME: gs-serving-web-content-dev
+      RUNTIME_IMAGE: prashanth111/java17-hardened-runtime:17-debian13-v1@sha256:c975e5886a2765dd48a36ed8db6dee8525651f017a5ccf275ec33cf670fb5a16
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Build dev image
+      - name: Pull pinned hardened Java runtime
         shell: pwsh
         run: |
-          docker build --pull -t "${{ env.IMAGE_NAME }}:${{ github.sha }}" .\complete
+          docker pull "${{ env.RUNTIME_IMAGE }}"
+
+      - name: Build dev image with hardened runtime
+        shell: pwsh
+        run: |
+          docker build --pull `
+            --build-arg "RUNTIME_IMAGE=${{ env.RUNTIME_IMAGE }}" `
+            -t "${{ env.IMAGE_NAME }}:${{ github.sha }}" `
+            .\complete
           docker tag "${{ env.IMAGE_NAME }}:${{ github.sha }}" "${{ env.IMAGE_NAME }}:latest"
 
       - name: Deploy dev container
@@ -54,6 +65,11 @@ jobs:
           docker run -d `
             --name "${{ env.CONTAINER_NAME }}" `
             --restart unless-stopped `
+            --read-only `
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m,uid=65532,gid=65532 `
+            --cap-drop ALL `
+            --security-opt no-new-privileges:true `
+            --pids-limit 128 `
             -p "${{ env.HOST_PORT }}:8080" `
             "${{ env.IMAGE_NAME }}:latest"
 
@@ -81,7 +97,9 @@ jobs:
   deploy-prod:
     name: Deploy to prod
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod')
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.environment == 'prod' &&
+       github.ref_name == 'main')
     runs-on: [self-hosted, windows-local]
     environment: prod
 
@@ -90,15 +108,24 @@ jobs:
       CONTAINER_NAME: gs-serving-web-content-prod
       HOST_PORT: "6060"
       IMAGE_NAME: gs-serving-web-content-prod
+      RUNTIME_IMAGE: prashanth111/java17-hardened-runtime:17-debian13-v1@sha256:c975e5886a2765dd48a36ed8db6dee8525651f017a5ccf275ec33cf670fb5a16
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Build prod image
+      - name: Pull pinned hardened Java runtime
         shell: pwsh
         run: |
-          docker build --pull -t "${{ env.IMAGE_NAME }}:${{ github.sha }}" .\complete
+          docker pull "${{ env.RUNTIME_IMAGE }}"
+
+      - name: Build prod image with hardened runtime
+        shell: pwsh
+        run: |
+          docker build --pull `
+            --build-arg "RUNTIME_IMAGE=${{ env.RUNTIME_IMAGE }}" `
+            -t "${{ env.IMAGE_NAME }}:${{ github.sha }}" `
+            .\complete
           docker tag "${{ env.IMAGE_NAME }}:${{ github.sha }}" "${{ env.IMAGE_NAME }}:latest"
 
       - name: Deploy prod container
@@ -112,6 +139,11 @@ jobs:
           docker run -d `
             --name "${{ env.CONTAINER_NAME }}" `
             --restart unless-stopped `
+            --read-only `
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m,uid=65532,gid=65532 `
+            --cap-drop ALL `
+            --security-opt no-new-privileges:true `
+            --pids-limit 128 `
             -p "${{ env.HOST_PORT }}:8080" `
             "${{ env.IMAGE_NAME }}:latest"
 

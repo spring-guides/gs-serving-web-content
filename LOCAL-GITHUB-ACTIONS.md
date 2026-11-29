@@ -62,11 +62,15 @@ to these deployments and is not removed by the workflow.
 1. Open **Actions** in the GitHub fork.
 2. Select **Local Dev and Prod Deployment**.
 3. Choose **Run workflow**.
-4. Select `dev` or `prod`.
+4. Select branch `dev` and environment `dev`, or branch `main` and environment
+   `prod`.
 5. For `prod`, approve the deployment when GitHub pauses for the environment.
 
 The workflow builds `complete/Dockerfile`, replaces only the matching dev or
-prod container, and checks the greeting endpoint until it becomes healthy.
+prod container, and checks the greeting endpoint until it becomes healthy. It
+explicitly pulls the public, digest-pinned
+`prashanth111/java17-hardened-runtime:17-debian13-v1` runtime and builds each
+application image on top of it.
 
 ## Deploy with branch pushes
 
